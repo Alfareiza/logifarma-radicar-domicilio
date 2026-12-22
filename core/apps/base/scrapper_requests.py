@@ -65,6 +65,7 @@ class JSFPortalScraper:
     BASE_URL = ZONA_SER_URL
     LOGIN_URL = f"{BASE_URL}/ZONASER/login.xhtml"
     HOME_URL = f"{BASE_URL}/ZONASER/home.xhtml"
+    SOLICITUD_AUT_VALUE = "S,/pages/solicitudAut/consultasolicitudAut.xhtml"
     IDENTIFICACIONES = {
         'CC': 'Cedula de Ciudadania',
         'CE': 'Cedula de Extranjeria',
@@ -236,18 +237,37 @@ class JSFPortalScraper:
             self.view_state = new_view_state
         self.check_for_errors_in_ajax_response(response.text)
 
+    @staticmethod
+    def get_menu_item_params(html, texto_item: str) -> Dict[str, str]:
+        """Extrae del menú lateral el id del componente y los parámetros del item cuyo texto es `texto_item`.
+
+        Los ids de JSF (ej: 'main:j_idt36') cambian cuando el portal se actualiza, por eso se leen del
+        onclick: PrimeFaces.ab({s:"main:j_idt36",...,pa:[{name:"menuIndex",value:"2"},...]}).
+        """
+        soup = BeautifulSoup(html, 'html.parser')
+        for a in soup.find_all('a', onclick=True):
+            if a.get_text(strip=True) != texto_item:
+                continue
+            onclick = a['onclick']
+            if not (source := re.search(r's:"([^"]+)"', onclick)):
+                break
+            params = dict(re.findall(r'\{name:"([^"]+)",value:"([^"]*)"\}', onclick))
+            return {'source': source[1], **params}
+        log.error(msg := f"No existe opción de {texto_item} en el menú")
+        raise Exception(msg)
+
     def select_consulta_solicitudes(self) -> bool:
         """Realiza el click en el botón 'Consulta Solicitudes' que se encuentra en la parte izquierda de la página."""
-        self.update_view_state(self.HOME_URL)
-        # Prepare form data for user type selection, preserving existing form state
+        html = self.update_view_state(self.HOME_URL)
+        menu = self.get_menu_item_params(html, 'Consulta de Solicitudes')
+        source = menu.pop('source')
         ajax_form_data = {
             'javax.faces.partial.ajax': 'true',
-            'javax.faces.source': 'main:j_idt30',
+            'javax.faces.source': source,
             'javax.faces.partial.execute': '@all',
             'javax.faces.partial.render': 'main:tabViewDinamic main:messages',
-            'main:j_idt30': 'main:j_idt30',
-            'menuIndex': '2',
-            'main:j_idt30_menuid': 'menu_2',
+            source: source,
+            **menu,
             'main': 'main',
             'javax.faces.ViewState': self.view_state
         }
@@ -267,11 +287,15 @@ class JSFPortalScraper:
         try:
             match ref_id:
                 case 'Solicitud de autorización de servicios y tecnologías en salud':
-                    resp = soup.find('div', id='main:cnsgPnlTipoConsulta_content').find(
-                        'div', recursive=False).get('id')
+                    # El radio de esta opción tiene como value la ruta del formulario y su name es el id
+                    # del radiogroup (ej: 'main:j_idt47'), que cambia cuando el portal se actualiza.
+                    panel = soup.find('div', id='main:cnsgPnlTipoConsulta_content')
+                    radio = panel.find('input', type='radio', value=self.SOLICITUD_AUT_VALUE)
+                    resp = radio.get('name')
                 case 'Buscar':
                     ele = soup.find('div', id='main:cnsgPnlCentral')
-                    resp = ele.find_all('div', recursive=False)[1].find_all('td')[1].find('a').get('id')
+                    btn = ele.find(lambda tag: tag.name in ('a', 'button') and tag.get_text(strip=True) == 'Buscar')
+                    resp = btn.get('id')
                 case 'Fecha':
                     label_span = soup.find('span', string=lambda text: text and 'Fecha Prestacion Efectiva' in text)
                     value_td = label_span.find_parent('td').find_next_sibling('td')
@@ -306,7 +330,7 @@ class JSFPortalScraper:
             'javax.faces.behavior.event': 'valueChange',
             'javax.faces.partial.event': 'change',
             'main': 'main',
-            self.ref_id_link: 'S,/pages/solicitudAut/consultasolicitudAut.xhtml',
+            self.ref_id_link: self.SOLICITUD_AUT_VALUE,
             'javax.faces.ViewState': self.view_state
         }
 
@@ -337,7 +361,7 @@ class JSFPortalScraper:
             'javax.faces.behavior.event': 'change',
             'javax.faces.partial.event': 'change',
             'main': 'main',
-            self.ref_id_link: 'S,/pages/solicitudAut/consultasolicitudAut.xhtml',
+            self.ref_id_link: self.SOLICITUD_AUT_VALUE,
             'main:numeroSolicitud': '0',
             'main:aniosolicitud': '0',
             'main:fechaInicialsolicitud_input': '',
@@ -450,7 +474,7 @@ class JSFPortalScraper:
             'javax.faces.partial.render': 'main:a3tabladesolicuti',
             ref_id: ref_id,
             'main': 'main',
-            self.ref_id_link: 'S,/pages/solicitudAut/consultasolicitudAut.xhtml',
+            self.ref_id_link: self.SOLICITUD_AUT_VALUE,
             'main:numeroSolicitud': '0',
             'main:aniosolicitud': '0',
             'main:fechaInicialsolicitud_input': '',
@@ -498,7 +522,7 @@ class JSFPortalScraper:
             'javax.faces.partial.render': 'main:tabViewDinamic',
             row_id: row_id,
             'main': 'main',
-            self.ref_id_link: 'S,/pages/solicitudAut/consultasolicitudAut.xhtml',
+            self.ref_id_link: self.SOLICITUD_AUT_VALUE,
             'main:numeroSolicitud': '0',
             'main:aniosolicitud': '0',
             'main:fechaInicialsolicitud_input': '',
@@ -572,7 +596,7 @@ class JSFPortalScraper:
             'javax.faces.partial.render': 'main:a3tabladesolicuti main:pnlbotones main:pnldatossolicitud main:pnlMotivoEstado main:pnlPrestacion main:formTecnologias:tableDetProductos main:panelAdjPresEfe',
             ref_id: ref_id,  # main:j_idt1013
             'main': 'main',
-            self.ref_id_link: 'S,/pages/solicitudAut/consultasolicitudAut.xhtml',
+            self.ref_id_link: self.SOLICITUD_AUT_VALUE,
             'main:numeroSolicitud': '0',
             'main:aniosolicitud': '0',
             'main:fechaInicialsolicitud_input': '',
@@ -621,7 +645,7 @@ class JSFPortalScraper:
             'javax.faces.behavior.event': 'close',
             'javax.faces.partial.event': 'close',
             'main': 'main',
-            self.ref_id_link: 'S,/pages/solicitudAut/consultasolicitudAut.xhtml',
+            self.ref_id_link: self.SOLICITUD_AUT_VALUE,
             'main:numeroSolicitud': '0',
             'main:aniosolicitud': '0',
             'main:fechaInicialsolicitud_input': '',
